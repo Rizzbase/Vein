@@ -251,3 +251,96 @@ test "link hit test" {
     assert !link_hit(100, 200, 80, 24, 180, 210)
     assert !link_hit(100, 200, 80, 24, 120, 224)
 }
+
+// Flex and image decisions, proof 0.0.5. Numbers are scaled integers:
+// grow and shrink factors arrive times 100, sizes are whole pixels.
+// Rust layout.rs mirrors these formulas with floats.
+
+/// Free space share for one item: free times grow over total grow.
+pub fn flex_grow_share(free: u64, grow: u64, total_grow: u64) -> u64 {
+    if total_grow == 0 { 0 } else { free * grow / total_grow }
+}
+
+/// Overflow cut for one item: overflow times shrink times basis over
+/// the sum of shrink times basis across the line. Weight is passed
+/// precomputed as shrink times basis.
+pub fn flex_shrink_cut(overflow: u64, weight: u64, total_weight: u64) -> u64 {
+    if total_weight == 0 { 0 } else { overflow * weight / total_weight }
+}
+
+/// Justify modes: 0 start, 1 center, 2 end, 3 space between,
+/// 4 space around, 5 space evenly. Start offset for the first item.
+pub fn justify_offset(mode: u64, free: u64, count: u64) -> u64 {
+    if mode == 1 { free / 2 }
+    else if mode == 2 { free }
+    else if mode == 4 { if count == 0 { 0 } else { free / count / 2 } }
+    else if mode == 5 { free / (count + 1) }
+    else { 0 }
+}
+
+/// Extra gap between items for justify distribution.
+pub fn justify_extra_gap(mode: u64, free: u64, count: u64) -> u64 {
+    if mode == 3 { if count > 1 { free / (count - 1) } else { 0 } }
+    else if mode == 4 { if count == 0 { 0 } else { free / count } }
+    else if mode == 5 { free / (count + 1) }
+    else { 0 }
+}
+
+/// Align modes: 0 start or stretch, 1 center, 2 end.
+pub fn align_offset(mode: u64, line_cross: u64, item_cross: u64) -> u64 {
+    if item_cross >= line_cross { 0 }
+    else if mode == 1 { (line_cross - item_cross) / 2 }
+    else if mode == 2 { line_cross - item_cross }
+    else { 0 }
+}
+
+/// Image fit: height from width keeping intrinsic ratio.
+pub fn image_height_for_width(width: u64, intrinsic_w: u64, intrinsic_h: u64) -> u64 {
+    if intrinsic_w == 0 { width } else { width * intrinsic_h / intrinsic_w }
+}
+
+/// Image fit: width from height keeping intrinsic ratio.
+pub fn image_width_for_height(height: u64, intrinsic_w: u64, intrinsic_h: u64) -> u64 {
+    if intrinsic_h == 0 { height } else { height * intrinsic_w / intrinsic_h }
+}
+
+/// Cap a width at a maximum, zero maximum means no cap. Caps never
+/// upscale, matching fit_size in image.rs.
+pub fn image_cap_width(width: u64, max_width: u64, avail: u64) -> u64 {
+    let cap = if max_width == 0 || max_width > avail { avail } else { max_width };
+    if width > cap { cap } else { width }
+}
+
+test "flex grow and shrink distribution" {
+    // 390 free split 1 to 2 gives 130 and 260.
+    assert flex_grow_share(390, 100, 300) == 130
+    assert flex_grow_share(390, 200, 300) == 260
+    assert flex_grow_share(390, 0, 0) == 0
+    // Two 200 basis items, shrink 1 each, overflow 100 cuts 50 each.
+    assert flex_shrink_cut(100, 200, 400) == 50
+    assert flex_shrink_cut(100, 200, 0) == 0
+}
+
+test "flex justify and align offsets" {
+    assert justify_offset(0, 300, 3) == 0
+    assert justify_offset(1, 300, 3) == 150
+    assert justify_offset(2, 300, 3) == 300
+    assert justify_extra_gap(3, 300, 3) == 150
+    assert justify_extra_gap(3, 300, 1) == 0
+    assert justify_offset(4, 300, 3) == 50
+    assert justify_extra_gap(4, 300, 3) == 100
+    assert justify_offset(5, 300, 2) == 100
+    assert justify_extra_gap(5, 300, 2) == 100
+    assert align_offset(1, 100, 60) == 20
+    assert align_offset(2, 100, 60) == 40
+    assert align_offset(0, 100, 60) == 0
+    assert align_offset(1, 60, 100) == 0
+}
+
+test "image fit numbers" {
+    assert image_height_for_width(120, 240, 160) == 80
+    assert image_width_for_height(80, 240, 160) == 120
+    assert image_cap_width(320, 242, 484) == 242
+    assert image_cap_width(200, 242, 484) == 200
+    assert image_cap_width(320, 0, 200) == 200
+}
