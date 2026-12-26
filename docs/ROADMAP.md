@@ -32,10 +32,24 @@ scheme, history and link hit decisions, 10 of 10. Rust tests 26 of
 26. Headless chrome proof screenshots plus virtual display window
 run. Local only, not pushed.
 
+## Proof 0.0.5 done, 26 December 2026
+
+Images: PNG, JPEG, GIF first frame and WebP decoded through the pure
+Rust image crate, relative absolute and data URI sources, 4 MiB fetch
+cap, per page cache, ratio keeping attribute and CSS sizing, alt
+placeholder for broken or blocked, linked image click rects. Live
+wikipedia.org proof: 7 images loaded, 0 failed. Flex basics: row and
+column, wrap, gap, justify content, align items, grow, shrink, basis,
+shorthand, order, min and max clamps. CSS descendant and child
+selectors match the real ancestor chain. Blood flex distribution,
+justify, align and image fit decisions, 13 of 13. Rust tests 41 of
+41. Screenshots plus virtual display window run. Local only, not
+pushed.
+
 ## Next
 
 1. Port DOM strings and child lists to Blood; tree walk in Blood.
-2. Images, flex basics, better text measurement.
+2. Grid basics, positioning, better text measurement, SVG images.
 3. Tabs in the OS window, anchor scrolling, find in page, non blocking fetch.
 5. SpiderMonkey bridge spike in separate process. One script, one DOM mutation, sandbox proof. Plan in JAVASCRIPT_BRIDGE.md.
 6. Servo component review. Borrow only where licence and maintenance beat writing our own.
