@@ -1,0 +1,13 @@
+[package]
+name = "vein"
+version = "0.0.4"
+edition = "2021"
+description = "Vein browser engine proof by Rizzbase. Blood core direction, Rust shell."
+license = "MIT"
+
+[dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "0.26"
+rustls-native-certs = "0.8"
+minifb = "0.28"
+fontdue = "0.9"
