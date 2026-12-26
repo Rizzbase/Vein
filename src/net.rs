@@ -32,15 +32,24 @@ impl Url {
             return Err("credentials in url are refused".into());
         }
         let (host, port) = match authority.rsplit_once(':') {
-            Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty() => {
-                (h.to_ascii_lowercase(), p.parse::<u16>().map_err(|_| "bad port")?)
-            }
-            _ => (authority.to_ascii_lowercase(), if scheme == "https" { 443 } else { 80 }),
+            Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty() => (
+                h.to_ascii_lowercase(),
+                p.parse::<u16>().map_err(|_| "bad port")?,
+            ),
+            _ => (
+                authority.to_ascii_lowercase(),
+                if scheme == "https" { 443 } else { 80 },
+            ),
         };
         if host.is_empty() {
             return Err("empty host".into());
         }
-        Ok(Url { scheme, host, port, path: path.to_string() })
+        Ok(Url {
+            scheme,
+            host,
+            port,
+            path: path.to_string(),
+        })
     }
     pub fn display(&self) -> String {
         let default = if self.scheme == "https" { 443 } else { 80 };
@@ -55,7 +64,10 @@ impl Url {
         if loc.contains("://") {
             Url::parse(loc)
         } else if let Some(p) = loc.strip_prefix('/') {
-            Ok(Url { path: format!("/{p}"), ..self.clone() })
+            Ok(Url {
+                path: format!("/{p}"),
+                ..self.clone()
+            })
         } else {
             Err(format!("unsupported redirect location {loc}"))
         }
@@ -71,8 +83,24 @@ pub struct Response {
     pub redirects: usize,
 }
 
+#[derive(Debug, Clone)]
+pub struct BytesResponse {
+    pub status: u16,
+    pub final_url: Url,
+    pub content_type: String,
+    pub body: Vec<u8>,
+    pub redirects: usize,
+}
+
 fn proxy_addr() -> Option<(String, u16)> {
-    for key in ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"] {
+    for key in [
+        "https_proxy",
+        "HTTPS_PROXY",
+        "http_proxy",
+        "HTTP_PROXY",
+        "all_proxy",
+        "ALL_PROXY",
+    ] {
         if let Ok(v) = std::env::var(key) {
             // http://[user:pass@]host:port  (credentials are never sent by us;
             // if the proxy needs auth this proof fails honestly)
@@ -101,10 +129,23 @@ fn no_proxy(host: &str) -> bool {
 }
 
 pub fn fetch(raw: &str) -> Result<Response, String> {
+    let r = fetch_bytes(raw, MAX_BODY, "text/html")?;
+    Ok(Response {
+        status: r.status,
+        final_url: r.final_url,
+        content_type: r.content_type,
+        body: String::from_utf8_lossy(&r.body).to_string(),
+        redirects: r.redirects,
+    })
+}
+
+/// Binary fetch with a caller byte cap, used for images. Redirects,
+/// proxy and TLS rules are identical to the page fetch.
+pub fn fetch_bytes(raw: &str, max_body: usize, accept: &str) -> Result<BytesResponse, String> {
     let mut url = Url::parse(raw)?;
     let mut redirects = 0;
     loop {
-        let resp = fetch_once(&url)?;
+        let resp = fetch_once(&url, max_body, accept)?;
         if [301, 302, 303, 307, 308].contains(&resp.0) {
             let loc = resp.2.ok_or("redirect without Location")?;
             if redirects >= MAX_REDIRECTS {
@@ -114,7 +155,7 @@ pub fn fetch(raw: &str) -> Result<Response, String> {
             url = url.resolve(&loc)?;
             continue;
         }
-        return Ok(Response {
+        return Ok(BytesResponse {
             status: resp.0,
             final_url: url,
             content_type: resp.3,
@@ -125,8 +166,16 @@ pub fn fetch(raw: &str) -> Result<Response, String> {
 }
 
 /// Returns (status, body, location, content_type)
-fn fetch_once(url: &Url) -> Result<(u16, String, Option<String>, String), String> {
-    let use_proxy = if no_proxy(&url.host) { None } else { proxy_addr() };
+fn fetch_once(
+    url: &Url,
+    max_body: usize,
+    accept: &str,
+) -> Result<(u16, Vec<u8>, Option<String>, String), String> {
+    let use_proxy = if no_proxy(&url.host) {
+        None
+    } else {
+        proxy_addr()
+    };
     let https = url.scheme == "https";
     // Connect: direct, proxy absolute URI (http), or proxy CONNECT (https).
     let (connect_host, connect_port) = match &use_proxy {
@@ -142,26 +191,38 @@ fn fetch_once(url: &Url) -> Result<(u16, String, Option<String>, String), String
             "CONNECT {}:{} HTTP/1.1\r\nHost: {}:{}\r\nConnection: close\r\n\r\n",
             url.host, url.port, url.host, url.port
         );
-        tcp.write_all(connect.as_bytes()).map_err(|e| e.to_string())?;
+        tcp.write_all(connect.as_bytes())
+            .map_err(|e| e.to_string())?;
         // Read proxy response head byte by byte so no TLS bytes are eaten.
         let mut head = Vec::new();
         let mut byte = [0u8; 1];
         while !head.ends_with(b"\r\n\r\n") {
             let n = tcp.read(&mut byte).map_err(|e| e.to_string())?;
-            if n == 0 { return Err("proxy closed during CONNECT".into()); }
+            if n == 0 {
+                return Err("proxy closed during CONNECT".into());
+            }
             head.push(byte[0]);
-            if head.len() > 16384 { return Err("proxy CONNECT response too large".into()); }
+            if head.len() > 16384 {
+                return Err("proxy CONNECT response too large".into());
+            }
         }
         let head = String::from_utf8_lossy(&head).to_string();
-        let status: u16 = head.split_whitespace().nth(1).and_then(|v| v.parse().ok())
+        let status: u16 = head
+            .split_whitespace()
+            .nth(1)
+            .and_then(|v| v.parse().ok())
             .ok_or("bad proxy CONNECT response")?;
         if status != 200 {
             return Err(format!("proxy CONNECT refused with status {status}"));
         }
     }
-    let target = if !https && use_proxy.is_some() { url.display() } else { url.path.clone() };
+    let target = if !https && use_proxy.is_some() {
+        url.display()
+    } else {
+        url.path.clone()
+    };
     let req = format!(
-        "GET {target} HTTP/1.1\r\nHost: {}\r\nUser-Agent: Vein/0.0.4 (Rizzbase proof)\r\nAccept: text/html\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
+        "GET {target} HTTP/1.1\r\nHost: {}\r\nUser-Agent: Vein/0.0.5 (Rizzbase proof)\r\nAccept: {accept}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
         url.host
     );
     let raw = if https {
@@ -171,14 +232,15 @@ fn fetch_once(url: &Url) -> Result<(u16, String, Option<String>, String), String
         let mut conn = rustls::ClientConnection::new(std::sync::Arc::new(config), server_name)
             .map_err(|e| format!("tls setup: {e}"))?;
         let mut stream = rustls::Stream::new(&mut conn, &mut tcp);
-        stream.write_all(req.as_bytes())
+        stream
+            .write_all(req.as_bytes())
             .map_err(|e| format!("tls handshake or write failed for {}: {e}", url.host))?;
-        read_capped(&mut stream)?
+        read_capped(&mut stream, max_body)?
     } else {
         tcp.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
-        read_capped(&mut tcp)?
+        read_capped(&mut tcp, max_body)?
     };
-    parse_response(&raw)
+    parse_response_bytes(&raw, max_body)
 }
 
 fn tls_config() -> Result<rustls::ClientConfig, String> {
@@ -196,14 +258,16 @@ fn tls_config() -> Result<rustls::ClientConfig, String> {
         .with_no_client_auth())
 }
 
-fn read_capped(stream: &mut dyn Read) -> Result<Vec<u8>, String> {
+fn read_capped(stream: &mut dyn Read, max_body: usize) -> Result<Vec<u8>, String> {
     let mut raw = Vec::new();
     let mut buf = [0u8; 8192];
     loop {
         let n = stream.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 { break; }
+        if n == 0 {
+            break;
+        }
         raw.extend_from_slice(&buf[..n]);
-        if raw.len() > MAX_BODY + 65536 {
+        if raw.len() > max_body + 65536 {
             return Err("response too large for proof cap".into());
         }
     }
@@ -211,6 +275,19 @@ fn read_capped(stream: &mut dyn Read) -> Result<Vec<u8>, String> {
 }
 
 pub fn parse_response(raw: &[u8]) -> Result<(u16, String, Option<String>, String), String> {
+    let (status, body, location, content_type) = parse_response_bytes(raw, MAX_BODY)?;
+    Ok((
+        status,
+        String::from_utf8_lossy(&body).to_string(),
+        location,
+        content_type,
+    ))
+}
+
+pub fn parse_response_bytes(
+    raw: &[u8],
+    max_body: usize,
+) -> Result<(u16, Vec<u8>, Option<String>, String), String> {
     let split = find(raw, b"\r\n\r\n").ok_or("malformed http response: no header end")?;
     let head = String::from_utf8_lossy(&raw[..split]).to_string();
     let mut lines = head.lines();
@@ -234,14 +311,22 @@ pub fn parse_response(raw: &[u8]) -> Result<(u16, String, Option<String>, String
         }
     }
     let body_bytes = &raw[split + 4..];
-    let decoded = if chunked { decode_chunked(body_bytes)? } else { body_bytes.to_vec() };
-    if decoded.len() > MAX_BODY {
+    let decoded = if chunked {
+        decode_chunked_capped(body_bytes, max_body)?
+    } else {
+        body_bytes.to_vec()
+    };
+    if decoded.len() > max_body {
         return Err("body too large for proof cap".into());
     }
-    Ok((status, String::from_utf8_lossy(&decoded).to_string(), location, content_type))
+    Ok((status, decoded, location, content_type))
 }
 
 pub fn decode_chunked(data: &[u8]) -> Result<Vec<u8>, String> {
+    decode_chunked_capped(data, MAX_BODY)
+}
+
+pub fn decode_chunked_capped(data: &[u8], max_body: usize) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut i = 0;
     loop {
@@ -258,7 +343,7 @@ pub fn decode_chunked(data: &[u8]) -> Result<Vec<u8>, String> {
         }
         out.extend_from_slice(&data[i..i + size]);
         i += size + 2; // chunk + CRLF
-        if out.len() > MAX_BODY {
+        if out.len() > max_body {
             return Err("body too large for proof cap".into());
         }
     }
@@ -279,7 +364,10 @@ mod tests {
         assert_eq!(u.host, "example.com");
         assert_eq!(u.port, 80);
         assert_eq!(u.path, "/a?b=1");
-        assert_eq!(u.resolve("/next").unwrap().display(), "http://example.com/next");
+        assert_eq!(
+            u.resolve("/next").unwrap().display(),
+            "http://example.com/next"
+        );
         assert!(Url::parse("ftp://x/").is_err());
         assert!(Url::parse("http://user:pass@x/").is_err());
     }
@@ -301,6 +389,24 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(body, "hello world");
         assert_eq!(ct, "text/html");
+    }
+    #[test]
+    fn fetch_bytes_binary_and_cap() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let n = s.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            assert!(req.contains("Accept: image/png"), "{req}");
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nConnection: close\r\n\r\n\x89PNG\x00\xff").unwrap();
+        });
+        let r = fetch_bytes(&format!("http://127.0.0.1:{port}/x.png"), 1024, "image/png").unwrap();
+        handle.join().unwrap();
+        assert_eq!(r.body, vec![0x89, b'P', b'N', b'G', 0, 0xff]);
+        let raw = b"HTTP/1.1 200 OK\r\n\r\n123456";
+        assert!(parse_response_bytes(raw, 4).is_err());
     }
     #[test]
     fn fetch_local_server() {

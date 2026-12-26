@@ -1,4 +1,4 @@
-//! OS window slice 0.0.4: real window via minifb, software raster of
+//! OS window slice 0.0.5: real window via minifb, software raster of
 //! the box tree, text via fontdue and a system font. Chrome carries
 //! back, forward, reload and an editable address bar. Links carry
 //! rects from layout: hover highlights and shows the target, click
@@ -6,7 +6,8 @@
 //! HTTP errors land as plain status or an error page, never a crash.
 //! Headless proof renders the same framebuffer to PPM.
 use crate::dom::Element;
-use crate::layout::{layout, BoxNode, LinkRect};
+use crate::image::{load_images, ImageCache};
+use crate::layout::{layout, layout_with_images, BoxNode, LinkRect};
 use crate::nav::{self, History};
 
 pub const CHROME_H: f32 = 84.0;
@@ -19,7 +20,11 @@ pub struct Frame {
 
 impl Frame {
     pub fn new(w: usize, h: usize, bg: u32) -> Frame {
-        Frame { w, h, px: vec![bg; w * h] }
+        Frame {
+            w,
+            h,
+            px: vec![bg; w * h],
+        }
     }
     pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) {
         for yy in y.max(0)..(y + h).min(self.h as i32) {
@@ -93,9 +98,7 @@ fn load_font() -> Option<fontdue::Font> {
         "/System/Library/Fonts/Helvetica.ttc",
     ] {
         if let Ok(bytes) = std::fs::read(path) {
-            if let Ok(font) =
-                fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default())
-            {
+            if let Ok(font) = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()) {
                 return Some(font);
             }
         }
@@ -122,35 +125,134 @@ fn paint_box(
     font: Option<&fontdue::Font>,
     hover: Option<&LinkRect>,
 ) {
-    if let Some(bg) = b.style.get("background").and_then(|s| parse_color(s)) {
+    if let Some(bg) = b
+        .style
+        .get("background")
+        .or_else(|| b.style.get("background-color"))
+        .and_then(|s| parse_color(s))
+    {
         frame.fill_rect(b.x as i32, (b.y + dy) as i32, b.w as i32, b.h as i32, bg);
+    }
+    if let Some(img) = &b.image {
+        paint_image(frame, b, img, dy, font);
     }
     if let Some(hov) = hover {
         for l in &b.links {
             if l.href == hov.href && (l.x - hov.x).abs() < 0.5 && (l.y - hov.y).abs() < 0.5 {
-                frame.fill_rect(l.x as i32 - 2, (l.y + dy) as i32, l.w as i32 + 4, l.h as i32, 0xfff3b0);
+                frame.fill_rect(
+                    l.x as i32 - 2,
+                    (l.y + dy) as i32,
+                    l.w as i32 + 4,
+                    l.h as i32,
+                    0xfff3b0,
+                );
             }
         }
     }
     if !b.spans.is_empty() {
         for sp in &b.spans {
             let color = parse_color(&sp.color).unwrap_or(0x111111);
-            draw_text(frame, &sp.text, sp.x, sp.y + dy + sp.font, sp.font, color, font);
+            draw_text(
+                frame,
+                &sp.text,
+                sp.x,
+                sp.y + dy + sp.font,
+                sp.font,
+                color,
+                font,
+            );
             if sp.href.is_some() {
                 let w = sp.w;
-                frame.fill_rect(sp.x as i32, (sp.y + dy + sp.font + 3.0) as i32, w as i32, 1, color);
+                frame.fill_rect(
+                    sp.x as i32,
+                    (sp.y + dy + sp.font + 3.0) as i32,
+                    w as i32,
+                    1,
+                    color,
+                );
             }
         }
-    } else if let Some(text) = &b.text {
-        let color = b.style.get("color").and_then(|s| parse_color(s)).unwrap_or(0x111111);
-        let size = crate::css::px(b.style.get("font-size"), 16.0);
-        for (i, line) in text.lines().enumerate() {
-            let baseline = b.y + dy + size + i as f32 * size * 1.35;
-            draw_text(frame, line, b.x, baseline, size, color, font);
+    } else if b.image.is_none() && b.children.iter().all(|c| c.image.is_none()) {
+        if let Some(text) = &b.text {
+            let color = b
+                .style
+                .get("color")
+                .and_then(|s| parse_color(s))
+                .unwrap_or(0x111111);
+            let size = crate::css::px(b.style.get("font-size"), 16.0);
+            for (i, line) in text.lines().enumerate() {
+                let baseline = b.y + dy + size + i as f32 * size * 1.35;
+                draw_text(frame, line, b.x, baseline, size, color, font);
+            }
         }
     }
     for child in &b.children {
         paint_box(frame, child, dy, font, hover);
+    }
+}
+
+/// Scaled image paint, nearest neighbour, alpha blended. Broken
+/// images paint a placeholder box with alt text. Hover over a linked
+/// image is handled by the link rect highlight in paint_box order:
+/// image first, then the caller stroke below via hover rects.
+fn paint_image(
+    frame: &mut Frame,
+    b: &BoxNode,
+    img: &crate::layout::ImageBox,
+    dy: f32,
+    font: Option<&fontdue::Font>,
+) {
+    let x0 = b.x as i32;
+    let y0 = (b.y + dy) as i32;
+    let w = b.w as i32;
+    let h = b.h as i32;
+    match &img.data {
+        Some(data) => {
+            for yy in 0..h {
+                let sy = ((yy as f32 / b.h.max(1.0)) * data.height as f32) as u32;
+                let sy = sy.min(data.height - 1);
+                for xx in 0..w {
+                    let sx = ((xx as f32 / b.w.max(1.0)) * data.width as f32) as u32;
+                    let sx = sx.min(data.width - 1);
+                    let i = ((sy * data.width + sx) * 4) as usize;
+                    let (r, g, bl, a) = (
+                        data.rgba[i] as u32,
+                        data.rgba[i + 1] as u32,
+                        data.rgba[i + 2] as u32,
+                        data.rgba[i + 3],
+                    );
+                    if a == 255 {
+                        let (px, py) = (x0 + xx, y0 + yy);
+                        if px >= 0 && py >= 0 && px < frame.w as i32 && py < frame.h as i32 {
+                            frame.px[py as usize * frame.w + px as usize] =
+                                (r << 16) | (g << 8) | bl;
+                        }
+                    } else if a > 0 {
+                        frame.blend(x0 + xx, y0 + yy, (r << 16) | (g << 8) | bl, a);
+                    }
+                }
+            }
+        }
+        None => {
+            frame.fill_rect(x0, y0, w, h, 0xf0f0f0);
+            frame.stroke_rect(x0, y0, w, h, 0x999999);
+            let label = if img.alt.is_empty() {
+                "[image]".to_string()
+            } else {
+                img.alt.clone()
+            };
+            let max_chars = ((b.w - 12.0) / 7.0).max(4.0) as usize;
+            let shown: String = label.chars().take(max_chars).collect();
+            draw_text(
+                frame,
+                &shown,
+                b.x + 6.0,
+                b.y + dy + 20.0,
+                13.0,
+                0x555555,
+                font,
+            );
+        }
     }
 }
 
@@ -197,6 +299,7 @@ pub struct Page {
     pub title: String,
     pub doc: Element,
     pub root: BoxNode,
+    pub images: ImageCache,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -252,7 +355,12 @@ impl Browser {
     }
     pub fn queue_push(&mut self, target: String) {
         // Fragment only: same page, plain status, no reload.
-        let cur = self.current_url().split('#').next().unwrap_or("").to_string();
+        let cur = self
+            .current_url()
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .to_string();
         if target.split('#').next() == Some(cur.as_str()) && target.contains('#') {
             self.status = format!("Same page anchor: {target} (anchor scrolling not built yet)");
             return;
@@ -289,7 +397,11 @@ impl Browser {
     pub fn cancel_edit(&mut self) {
         self.editing = None;
         self.select_all = false;
-        self.status = self.page.as_ref().map(|p| p.title.clone()).unwrap_or_default();
+        self.status = self
+            .page
+            .as_ref()
+            .map(|p| p.title.clone())
+            .unwrap_or_default();
     }
     pub fn type_char(&mut self, ch: char) {
         if let Some(text) = &mut self.editing {
@@ -313,7 +425,9 @@ impl Browser {
         }
     }
     pub fn submit_address(&mut self) {
-        let Some(text) = self.editing.clone() else { return };
+        let Some(text) = self.editing.clone() else {
+            return;
+        };
         match nav::parse_address(&text) {
             Ok(target) => self.queue_push(target),
             Err(e) => {
@@ -365,13 +479,15 @@ impl Browser {
     }
     pub fn relayout(&mut self, width: usize) {
         if let Some(page) = &mut self.page {
-            page.root = layout(&page.doc, width as f32);
+            page.root = layout_with_images(&page.doc, width as f32, &page.url, &page.images);
         }
     }
     /// Perform the pending navigation. Blocking fetch; caller paints
     /// the loading state first. Errors keep the current page.
     pub fn perform_pending(&mut self, width: usize) {
-        let Some(pending) = self.pending.take() else { return };
+        let Some(pending) = self.pending.take() else {
+            return;
+        };
         let (target, mode) = match &pending {
             Pending::Push(t) => (t.clone(), "push"),
             Pending::Back => match self.history.back_target() {
@@ -399,7 +515,11 @@ impl Browser {
                     }
                     _ => self.history.replace_current(&landed),
                 }
-                self.status = page.title.clone();
+                self.status = if page.images.loaded + page.images.failed > 0 {
+                    format!("{} | {}", page.title, page.images.summary())
+                } else {
+                    page.title.clone()
+                };
                 self.page = Some(page);
                 self.scroll = 0.0;
                 self.hover = None;
@@ -415,6 +535,7 @@ impl Browser {
                         title: "Could not load page".into(),
                         doc,
                         root,
+                        images: ImageCache::default(),
                     });
                 }
                 self.status = e;
@@ -424,7 +545,9 @@ impl Browser {
 }
 
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 fn error_doc(url: &str, message: &str) -> Element {
@@ -450,6 +573,7 @@ pub fn load_page(target: &str, width: usize) -> Result<Page, String> {
                 title: format!("HTTP {}", r.status),
                 doc,
                 root,
+                images: ImageCache::default(),
             });
         }
         let doc = crate::html::parse(&r.body);
@@ -458,8 +582,16 @@ pub fn load_page(target: &str, width: usize) -> Result<Page, String> {
             .map(|t| t.text())
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| r.final_url.display());
-        let root = layout(&doc, width as f32);
-        Ok(Page { url: r.final_url.display(), title, doc, root })
+        let url = r.final_url.display();
+        let images = load_images(&doc, &url);
+        let root = layout_with_images(&doc, width as f32, &url, &images);
+        Ok(Page {
+            url,
+            title,
+            doc,
+            root,
+            images,
+        })
     } else {
         let path = target.split('#').next().unwrap_or(target);
         let source = std::fs::read_to_string(path)
@@ -470,8 +602,15 @@ pub fn load_page(target: &str, width: usize) -> Result<Page, String> {
             .map(|t| t.text())
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| target.to_string());
-        let root = layout(&doc, width as f32);
-        Ok(Page { url: target.to_string(), title, doc, root })
+        let images = load_images(&doc, target);
+        let root = layout_with_images(&doc, width as f32, target, &images);
+        Ok(Page {
+            url: target.to_string(),
+            title,
+            doc,
+            root,
+            images,
+        })
     }
 }
 
@@ -504,17 +643,38 @@ pub fn paint_browser(browser: &Browser, w: usize, h: usize) -> Frame {
             browser.hover.as_ref(),
         );
     } else {
-        draw_text(&mut frame, "Loading…", 24.0, CHROME_H + 48.0, 20.0, 0x333333, font.as_ref());
+        draw_text(
+            &mut frame,
+            "Loading…",
+            24.0,
+            CHROME_H + 48.0,
+            20.0,
+            0x333333,
+            font.as_ref(),
+        );
     }
     // Chrome over the page top.
     frame.fill_rect(0, 0, w as i32, CHROME_H as i32, 0x0a0a0b);
     let btn = |frame: &mut Frame, r: (f32, f32, f32, f32), glyph: &str, enabled: bool| {
         frame.fill_rect(r.0 as i32, r.1 as i32, r.2 as i32, r.3 as i32, 0x1c1c1f);
         let color = if enabled { 0xf4f4f2 } else { 0x52525b };
-        draw_text(frame, glyph, r.0 + 9.0, r.1 + 26.0, 20.0, color, font.as_ref());
+        draw_text(
+            frame,
+            glyph,
+            r.0 + 9.0,
+            r.1 + 26.0,
+            20.0,
+            color,
+            font.as_ref(),
+        );
     };
     btn(&mut frame, back_rect(), "←", browser.history.can_back());
-    btn(&mut frame, forward_rect(), "→", browser.history.can_forward());
+    btn(
+        &mut frame,
+        forward_rect(),
+        "→",
+        browser.history.can_forward(),
+    );
     btn(&mut frame, reload_rect(), "↻", true);
     let ar = address_rect(w);
     frame.fill_rect(ar.0 as i32, ar.1 as i32, ar.2 as i32, ar.3 as i32, 0x1c1c1f);
@@ -539,7 +699,11 @@ pub fn paint_browser(browser: &Browser, w: usize, h: usize) -> Frame {
     let status = if browser.pending.is_some() {
         browser.status.clone()
     } else if let Some(hov) = &browser.hover {
-        match browser.page.as_ref().map(|p| nav::resolve_href(&p.url, &hov.href)) {
+        match browser
+            .page
+            .as_ref()
+            .map(|p| nav::resolve_href(&p.url, &hov.href))
+        {
             Some(Ok(t)) => t,
             Some(Err(e)) => e,
             None => browser.status.clone(),
@@ -600,7 +764,8 @@ pub fn run(start: &str, seconds: Option<f32>) -> Result<(), String> {
             height = h.max(240);
             browser.relayout(width);
         }
-        let ctrl = win.is_key_down(minifb::Key::LeftCtrl) || win.is_key_down(minifb::Key::RightCtrl);
+        let ctrl =
+            win.is_key_down(minifb::Key::LeftCtrl) || win.is_key_down(minifb::Key::RightCtrl);
         let alt = win.is_key_down(minifb::Key::LeftAlt) || win.is_key_down(minifb::Key::RightAlt);
         if win.is_key_pressed(minifb::Key::Escape, minifb::KeyRepeat::No) {
             if browser.editing.is_some() {
@@ -738,8 +903,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let a = dir.join("a.html");
         let b = dir.join("b.html");
-        std::fs::write(&a, "<body><h1>A</h1><p>Go <a href=\"b.html\">to page B</a> now.</p></body>").unwrap();
-        std::fs::write(&b, "<body><h1>B</h1><p>Back <a href=\"a.html\">to page A</a>.</p></body>").unwrap();
+        std::fs::write(
+            &a,
+            "<body><h1>A</h1><p>Go <a href=\"b.html\">to page B</a> now.</p></body>",
+        )
+        .unwrap();
+        std::fs::write(
+            &b,
+            "<body><h1>B</h1><p>Back <a href=\"a.html\">to page A</a>.</p></body>",
+        )
+        .unwrap();
         let a_path = a.to_string_lossy().to_string();
         let mut browser = Browser::new(&a_path);
         browser.perform_pending(800);
@@ -767,7 +940,10 @@ mod tests {
         browser.editing = Some("example.com".into());
         browser.select_all = false;
         browser.submit_address();
-        assert_eq!(browser.pending, Some(Pending::Push("https://example.com/".into())));
+        assert_eq!(
+            browser.pending,
+            Some(Pending::Push("https://example.com/".into()))
+        );
         browser.pending = None;
         browser.focus_address();
         browser.editing = Some("how do browsers work".into());
@@ -780,6 +956,20 @@ mod tests {
         browser.select_all = false;
         browser.submit_address();
         assert!(browser.status.contains("Blocked"));
+    }
+    #[test]
+    fn image_and_flex_paint_pixels() {
+        let mut browser = Browser::new("examples/images-flex.html");
+        browser.perform_pending(900);
+        let page = browser.page.as_ref().unwrap();
+        assert!(page.images.loaded >= 4, "{}", page.images.summary());
+        assert!(page.images.failed >= 1, "broken image recorded");
+        let images = page.root.all_images();
+        assert!(images.iter().filter(|i| i.loaded).count() >= 4);
+        let frame = paint_browser(&browser, 900, 700);
+        // Lime mark pixels from the PNG should be on screen.
+        let lime = frame.px.iter().filter(|&&p| p == 0xc8f169).count();
+        assert!(lime > 500, "image lime pixels {lime}");
     }
     #[test]
     fn chrome_paint_has_address_and_buttons() {
