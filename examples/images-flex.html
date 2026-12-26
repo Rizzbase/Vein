@@ -1,0 +1,57 @@
+<!doctype html>
+<html>
+<head><title>Vein images and flex proof</title><style>
+body { background: #f4f4f2; color: #111111; padding: 24px; font-size: 17px; }
+h1 { font-size: 34px; margin: 8px 0; }
+h2 { font-size: 22px; margin: 22px 0 10px; }
+p { margin: 8px 0; }
+.row { display: flex; gap: 16px; flex-wrap: wrap; }
+.card { background: #ffffff; padding: 14px; width: 240px; }
+.card h3 { font-size: 18px; margin: 10px 0 4px; }
+.card p { font-size: 14px; color: #444444; }
+.grow-row { display: flex; gap: 12px; width: 760px; }
+.grow-a { flex: 1; background: #0a0a0b; color: #f4f4f2; padding: 14px; height: 64px; }
+.grow-b { flex: 2; background: #c8f169; color: #111111; padding: 14px; height: 64px; }
+.between { display: flex; justify-content: space-between; align-items: center; width: 760px; background: #ffffff; padding: 12px; }
+.col { display: flex; flex-direction: column; gap: 10px; width: 360px; }
+.col div { background: #ffffff; padding: 10px; }
+.hero { max-width: 420px; }
+.small { color: #555555; font-size: 14px; }
+</style></head>
+<body>
+<h1>Images and flex, proof 0.0.5</h1>
+<p>Cards below are a wrapping flex row with gap. Each card carries a
+real decoded image: PNG, JPEG and WebP.</p>
+<div class="row">
+  <div class="card"><img src="assets/vein-mark.png" alt="Vein mark" width="212">
+    <h3>PNG mark</h3><p>Linked below, alt text kept.</p></div>
+  <div class="card"><img src="assets/hills.jpg" alt="Hills at sunset" width="212">
+    <h3>JPEG hills</h3><p>Width attribute, ratio kept.</p></div>
+  <div class="card"><img src="assets/circles.webp" alt="Three circles" width="212">
+    <h3>WebP circles</h3><p>Decoded in pure Rust.</p></div>
+  <div class="card"><img src="assets/stripes.gif" alt="Colour stripes" width="212">
+    <h3>GIF stripes</h3><p>First frame shown.</p></div>
+</div>
+<h2>Grow, space between, column</h2>
+<div class="grow-row">
+  <div class="grow-a">flex 1</div>
+  <div class="grow-b">flex 2, twice the free space</div>
+</div>
+<div class="between">
+  <span>Left</span><span>Centre by space</span><span>Right</span>
+</div>
+<div class="col">
+  <div>Column item one</div>
+  <div>Column item two, gap above</div>
+  <div>Column item three</div>
+</div>
+<h2>Linked, data URI and broken</h2>
+<p><a href="nav.html"><img src="assets/vein-mark.png" alt="Vein mark link" width="120"></a>
+Click the mark to open the navigation proof.</p>
+<p>Inline data image <img alt="tiny lime square" width="48" height="36"
+src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAFElEQVR4nGM88TGTAQaYGJAACgcAT+UCKIUpNrUAAAAASUVORK5CYII=">
+sits in the text line.</p>
+<p><img src="assets/does-not-exist.png" alt="Broken image placeholder" width="220" height="90"></p>
+<p class="small">Broken and blocked images never crash the page. They
+paint a placeholder with alt text.</p>
+</body></html>
