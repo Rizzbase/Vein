@@ -152,7 +152,7 @@ fn main() -> ExitCode {
             eprintln!("cannot write {output}: {e}");
             return ExitCode::FAILURE;
         }
-        println!("Vein proof 0.0.5 by Rizzbase");
+        println!("Vein proof 0.0.6 by Rizzbase");
         println!("title: {title}");
         println!("rendered: {output} (framebuffer {}x700)", width as usize);
         println!("scripts found: {scripts} (not executed, null engine)");
@@ -164,7 +164,7 @@ fn main() -> ExitCode {
     }
     let mut dump = String::new();
     render::dump(&root, 0, &mut dump);
-    println!("Vein proof 0.0.5 by Rizzbase");
+    println!("Vein proof 0.0.6 by Rizzbase");
     println!("title: {title}");
     print!("{dump}");
     println!("rendered: {output} ({} bytes)", svg.len());

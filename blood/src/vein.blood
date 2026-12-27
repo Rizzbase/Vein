@@ -344,3 +344,33 @@ test "image fit numbers" {
     assert image_cap_width(200, 242, 484) == 200
     assert image_cap_width(320, 0, 200) == 200
 }
+
+
+// Chrome design decisions, proof 0.0.6. Tiimo pastel workspaces with
+// red blood identity. Rust window.rs mirrors these numbers.
+pub fn workspace_count() -> u64 { 4 }
+pub fn chrome_height() -> u64 { 136 }
+pub fn workspace_valid(index: u64) -> bool { index < workspace_count() }
+/// Pulse glow alpha from phase permille, triangle wave 42 to 150.
+pub fn pulse_alpha(phase_permille: u64) -> u64 {
+    let phase = phase_permille % 1000;
+    let distance = if phase < 500 { phase } else { 1000 - phase };
+    42 + distance * 108 / 500
+}
+/// Address pill width after navigation buttons and shield reserve.
+pub fn address_width(window_width: u64) -> u64 {
+    if window_width > 372 { window_width - 252 } else { 120 }
+}
+
+test "red tiimo chrome decisions" {
+    assert workspace_count() == 4
+    assert chrome_height() == 136
+    assert workspace_valid(0)
+    assert workspace_valid(3)
+    assert !workspace_valid(4)
+    assert pulse_alpha(0) == 42
+    assert pulse_alpha(500) == 150
+    assert pulse_alpha(1000) == 42
+    assert address_width(1100) == 848
+    assert address_width(320) == 120
+}
