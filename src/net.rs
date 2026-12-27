@@ -222,7 +222,7 @@ fn fetch_once(
         url.path.clone()
     };
     let req = format!(
-        "GET {target} HTTP/1.1\r\nHost: {}\r\nUser-Agent: Vein/0.0.5 (Rizzbase proof)\r\nAccept: {accept}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
+        "GET {target} HTTP/1.1\r\nHost: {}\r\nUser-Agent: Vein/0.0.6 (Rizzbase proof)\r\nAccept: {accept}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
         url.host
     );
     let raw = if https {

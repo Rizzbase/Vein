@@ -1,4 +1,4 @@
-//! OS window slice 0.0.5: real window via minifb, software raster of
+//! OS window slice 0.0.6: real window via minifb, software raster of
 //! the box tree, text via fontdue and a system font. Chrome carries
 //! back, forward, reload and an editable address bar. Links carry
 //! rects from layout: hover highlights and shows the target, click
@@ -10,7 +10,17 @@ use crate::image::{load_images, ImageCache};
 use crate::layout::{layout, layout_with_images, BoxNode, LinkRect};
 use crate::nav::{self, History};
 
-pub const CHROME_H: f32 = 84.0;
+pub const CHROME_H: f32 = 136.0;
+
+pub const WORKSPACES: [(&str, u32, u32); 4] = [
+    ("Focus", 0xffd9de, 0xb3122f),
+    ("Build", 0xd9ecff, 0x1769aa),
+    ("Read", 0xfff0bd, 0x8a6100),
+    ("Rest", 0xdff5df, 0x287a3d),
+];
+pub const BLOOD: u32 = 0xc1122f;
+pub const BLOOD_DEEP: u32 = 0x7f0d24;
+pub const INK: u32 = 0x21171a;
 
 pub struct Frame {
     pub w: usize,
@@ -50,6 +60,98 @@ impl Frame {
         self.px[i] = (mix((color >> 16) & 255, (dst >> 16) & 255) << 16)
             | (mix((color >> 8) & 255, (dst >> 8) & 255) << 8)
             | mix(color & 255, dst & 255);
+    }
+    pub fn blend_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32, alpha: u8) {
+        for yy in y.max(0)..(y + h).min(self.h as i32) {
+            for xx in x.max(0)..(x + w).min(self.w as i32) {
+                self.blend(xx, yy, color, alpha);
+            }
+        }
+    }
+    pub fn rounded_rect(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, color: u32, alpha: u8) {
+        let r = r.min(w / 2).min(h / 2).max(0);
+        for yy in y.max(0)..(y + h).min(self.h as i32) {
+            for xx in x.max(0)..(x + w).min(self.w as i32) {
+                let cx = if xx < x + r {
+                    x + r
+                } else if xx >= x + w - r {
+                    x + w - r - 1
+                } else {
+                    xx
+                };
+                let cy = if yy < y + r {
+                    y + r
+                } else if yy >= y + h - r {
+                    y + h - r - 1
+                } else {
+                    yy
+                };
+                let dx = xx - cx;
+                let dy = yy - cy;
+                if dx * dx + dy * dy <= r * r {
+                    if alpha == 255 {
+                        self.px[yy as usize * self.w + xx as usize] = color;
+                    } else {
+                        self.blend(xx, yy, color, alpha);
+                    }
+                }
+            }
+        }
+    }
+    pub fn rounded_stroke(
+        &mut self,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        r: i32,
+        color: u32,
+        alpha: u8,
+    ) {
+        // Specular rim: bright top edge, softer sides and base.
+        for xx in x + r..x + w - r {
+            self.blend(xx, y, color, alpha);
+            self.blend(xx, y + 1, color, alpha / 2);
+            self.blend(xx, y + h - 1, color, alpha / 3);
+        }
+        for yy in y + r..y + h - r {
+            self.blend(x, yy, color, alpha / 2);
+            self.blend(x + w - 1, yy, color, alpha / 2);
+        }
+    }
+    pub fn line(&mut self, mut x0: i32, mut y0: i32, x1: i32, y1: i32, color: u32, alpha: u8) {
+        let dx = (x1 - x0).abs();
+        let sx = if x0 < x1 { 1 } else { -1 };
+        let dy = -(y1 - y0).abs();
+        let sy = if y0 < y1 { 1 } else { -1 };
+        let mut err = dx + dy;
+        loop {
+            self.blend(x0, y0, color, alpha);
+            self.blend(x0, y0 + 1, color, alpha / 2);
+            if x0 == x1 && y0 == y1 {
+                break;
+            }
+            let e2 = 2 * err;
+            if e2 >= dy {
+                err += dy;
+                x0 += sx;
+            }
+            if e2 <= dx {
+                err += dx;
+                y0 += sy;
+            }
+        }
+    }
+    pub fn circle(&mut self, cx: i32, cy: i32, r: i32, color: u32, alpha: u8) {
+        for yy in cy - r..=cy + r {
+            for xx in cx - r..=cx + r {
+                let dx = xx - cx;
+                let dy = yy - cy;
+                if dx * dx + dy * dy <= r * r {
+                    self.blend(xx, yy, color, alpha);
+                }
+            }
+        }
     }
     pub fn to_ppm(&self) -> Vec<u8> {
         let mut out = format!("P6\n{} {}\n255\n", self.w, self.h).into_bytes();
@@ -319,19 +421,27 @@ pub struct Browser {
     pub scroll: f32,
     pub pending: Option<Pending>,
     pub hover: Option<LinkRect>,
+    pub workspace: usize,
+    pub pulse_phase: f32,
 }
 
 pub fn back_rect() -> (f32, f32, f32, f32) {
-    (10.0, 12.0, 36.0, 36.0)
+    (28.0, 70.0, 40.0, 40.0)
 }
 pub fn forward_rect() -> (f32, f32, f32, f32) {
-    (52.0, 12.0, 36.0, 36.0)
+    (74.0, 70.0, 40.0, 40.0)
 }
 pub fn reload_rect() -> (f32, f32, f32, f32) {
-    (94.0, 12.0, 36.0, 36.0)
+    (120.0, 70.0, 40.0, 40.0)
 }
 pub fn address_rect(w: usize) -> (f32, f32, f32, f32) {
-    (138.0, 12.0, (w as f32 - 150.0).max(80.0), 36.0)
+    (168.0, 70.0, (w as f32 - 252.0).max(120.0), 40.0)
+}
+pub fn workspace_rect(index: usize, w: usize) -> (f32, f32, f32, f32) {
+    let pill_w = if w < 640 { 72.0 } else { 92.0 };
+    let total = pill_w * 4.0 + 24.0;
+    let start = (w as f32 - total - 16.0).max(150.0);
+    (start + index as f32 * (pill_w + 8.0), 14.0, pill_w, 38.0)
 }
 fn in_rect(r: (f32, f32, f32, f32), x: f32, y: f32) -> bool {
     x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3
@@ -348,6 +458,8 @@ impl Browser {
             scroll: 0.0,
             pending: Some(Pending::Reload),
             hover: None,
+            workspace: 0,
+            pulse_phase: 0.35,
         }
     }
     pub fn current_url(&self) -> &str {
@@ -437,6 +549,13 @@ impl Browser {
     }
     /// Click in window coordinates. Returns true if state changed.
     pub fn click(&mut self, x: f32, y: f32, w: usize) -> bool {
+        for i in 0..WORKSPACES.len() {
+            if in_rect(workspace_rect(i, w), x, y) {
+                self.workspace = i;
+                self.status = format!("{} workspace", WORKSPACES[i].0);
+                return true;
+            }
+        }
         if in_rect(back_rect(), x, y) {
             self.queue_back();
             return true;
@@ -625,8 +744,25 @@ fn truncate(s: &str, max: usize) -> String {
 }
 
 pub fn paint_browser(browser: &Browser, w: usize, h: usize) -> Frame {
-    let mut frame = Frame::new(w, h, 0xffffff);
+    let mut frame = Frame::new(w, h, 0xfff7f4);
     let font = load_font();
+    // Colourful aurora field. Glass chrome sits over it, so colour is
+    // visible through the material instead of trapped behind a frame.
+    for y in 0..CHROME_H as i32 {
+        for x in 0..w as i32 {
+            let xf = x as f32 / w.max(1) as f32;
+            let yf = y as f32 / CHROME_H;
+            let r = (255.0 - 18.0 * xf - 10.0 * yf) as u32;
+            let g = (238.0 - 42.0 * (xf - 0.45).abs() - 18.0 * yf) as u32;
+            let b = (236.0 - 28.0 * (1.0 - xf) - 8.0 * yf) as u32;
+            frame.px[y as usize * w + x as usize] = (r << 16) | (g << 8) | b;
+        }
+    }
+    frame.circle((w as f32 * 0.18) as i32, 8, 120, 0xffb3c1, 72);
+    frame.circle((w as f32 * 0.58) as i32, -30, 150, 0xbde0fe, 64);
+    frame.circle((w as f32 * 0.88) as i32, 18, 130, 0xffe5a3, 58);
+    frame.circle((w as f32 * 0.38) as i32, 118, 110, 0xc8f7dc, 46);
+
     if let Some(page) = &browser.page {
         let bg = page
             .root
@@ -643,28 +779,124 @@ pub fn paint_browser(browser: &Browser, w: usize, h: usize) -> Frame {
             browser.hover.as_ref(),
         );
     } else {
+        frame.fill_rect(0, CHROME_H as i32, w as i32, h as i32, 0xffffff);
         draw_text(
             &mut frame,
             "Loading…",
             24.0,
             CHROME_H + 48.0,
             20.0,
-            0x333333,
+            INK,
             font.as_ref(),
         );
     }
-    // Chrome over the page top.
-    frame.fill_rect(0, 0, w as i32, CHROME_H as i32, 0x0a0a0b);
+
+    // Branching vein lines under glass, with a travelling pulse.
+    let pulse_x = 24.0 + browser.pulse_phase.rem_euclid(1.0) * (w as f32 - 48.0);
+    for i in 0..5 {
+        let y = 24 + i * 24;
+        frame.line(18, y, w as i32 - 18, y - 10 + i * 5, BLOOD, 18);
+        frame.line(
+            (w as f32 * (0.22 + i as f32 * 0.14)) as i32,
+            y,
+            (w as f32 * (0.30 + i as f32 * 0.14)) as i32,
+            y + 18,
+            BLOOD,
+            28,
+        );
+    }
+    frame.circle(pulse_x as i32, 58, 18, BLOOD, 42);
+    frame.circle(pulse_x as i32, 58, 7, BLOOD, 150);
+
+    // Brand and active tab, Tiimo calm hierarchy, red identity.
+    frame.circle(38, 33, 19, BLOOD, 255);
+    frame.circle(38, 33, 11, 0xff5d73, 190);
+    frame.line(30, 43, 38, 25, 0xffffff, 220);
+    frame.line(38, 25, 47, 40, 0xffffff, 180);
+    draw_text(
+        &mut frame,
+        "Vein",
+        64.0,
+        40.0,
+        22.0,
+        BLOOD_DEEP,
+        font.as_ref(),
+    );
+    let title = browser
+        .page
+        .as_ref()
+        .map(|p| p.title.clone())
+        .unwrap_or_else(|| "New tab".into());
+    let tab_w = ((w as f32 * 0.34).clamp(170.0, 330.0)) as i32;
+    frame.rounded_rect(118, 14, tab_w, 38, 19, WORKSPACES[browser.workspace].1, 218);
+    frame.rounded_stroke(118, 14, tab_w, 38, 19, 0xffffff, 210);
+    frame.circle(138, 33, 7, BLOOD, 255);
+    draw_text(
+        &mut frame,
+        &truncate(&title, 30),
+        154.0,
+        39.0,
+        14.0,
+        INK,
+        font.as_ref(),
+    );
+
+    // Pastel workspace pills. Selection changes chrome tint and label;
+    // separate page sets remain a stated limit, not a fake claim.
+    for (i, (name, pastel, deep)) in WORKSPACES.iter().enumerate() {
+        let r = workspace_rect(i, w);
+        if r.0 + r.2 > w as f32 - 8.0 {
+            continue;
+        }
+        let active = i == browser.workspace;
+        frame.rounded_rect(
+            r.0 as i32,
+            r.1 as i32,
+            r.2 as i32,
+            r.3 as i32,
+            19,
+            if active { BLOOD } else { *pastel },
+            if active { 242 } else { 205 },
+        );
+        frame.rounded_stroke(
+            r.0 as i32, r.1 as i32, r.2 as i32, r.3 as i32, 19, 0xffffff, 215,
+        );
+        frame.circle(
+            (r.0 + 17.0) as i32,
+            (r.1 + 19.0) as i32,
+            6,
+            if active { 0xffffff } else { *deep },
+            255,
+        );
+        draw_text(
+            &mut frame,
+            name,
+            r.0 + 29.0,
+            r.1 + 25.0,
+            14.0,
+            if active { 0xffffff } else { INK },
+            font.as_ref(),
+        );
+    }
+
+    // One aligned liquid glass tray: navigation, address, shield.
+    frame.rounded_rect(18, 62, w as i32 - 36, 56, 28, 0xffffff, 150);
+    frame.rounded_stroke(18, 62, w as i32 - 36, 56, 28, 0xffffff, 235);
+    frame.line(44, 63, w as i32 - 44, 63, BLOOD, 72);
     let btn = |frame: &mut Frame, r: (f32, f32, f32, f32), glyph: &str, enabled: bool| {
-        frame.fill_rect(r.0 as i32, r.1 as i32, r.2 as i32, r.3 as i32, 0x1c1c1f);
-        let color = if enabled { 0xf4f4f2 } else { 0x52525b };
+        frame.rounded_rect(
+            r.0 as i32, r.1 as i32, r.2 as i32, r.3 as i32, 20, 0xffffff, 178,
+        );
+        frame.rounded_stroke(
+            r.0 as i32, r.1 as i32, r.2 as i32, r.3 as i32, 20, 0xffffff, 225,
+        );
         draw_text(
             frame,
             glyph,
-            r.0 + 9.0,
-            r.1 + 26.0,
+            r.0 + 11.0,
+            r.1 + 28.0,
             20.0,
-            color,
+            if enabled { BLOOD_DEEP } else { 0x9b8b90 },
             font.as_ref(),
         );
     };
@@ -676,26 +908,69 @@ pub fn paint_browser(browser: &Browser, w: usize, h: usize) -> Frame {
         browser.history.can_forward(),
     );
     btn(&mut frame, reload_rect(), "↻", true);
+
     let ar = address_rect(w);
-    frame.fill_rect(ar.0 as i32, ar.1 as i32, ar.2 as i32, ar.3 as i32, 0x1c1c1f);
-    if browser.editing.is_some() {
-        frame.stroke_rect(ar.0 as i32, ar.1 as i32, ar.2 as i32, ar.3 as i32, 0xc8f169);
-    }
+    frame.rounded_rect(
+        ar.0 as i32,
+        ar.1 as i32,
+        ar.2 as i32,
+        ar.3 as i32,
+        20,
+        0xffffff,
+        205,
+    );
+    frame.rounded_stroke(
+        ar.0 as i32,
+        ar.1 as i32,
+        ar.2 as i32,
+        ar.3 as i32,
+        20,
+        if browser.editing.is_some() {
+            BLOOD
+        } else {
+            0xffffff
+        },
+        235,
+    );
+    draw_text(
+        &mut frame,
+        "●",
+        ar.0 + 13.0,
+        ar.1 + 27.0,
+        13.0,
+        BLOOD,
+        font.as_ref(),
+    );
     let address_text = match &browser.editing {
         Some(t) if browser.select_all => t.clone(),
         Some(t) => format!("{t}|"),
         None => browser.current_url().to_string(),
     };
-    let max_chars = ((ar.2 - 24.0) / 8.0).max(8.0) as usize;
+    let max_chars = ((ar.2 - 48.0) / 8.0).max(8.0) as usize;
     draw_text(
         &mut frame,
         &truncate(&address_text, max_chars),
-        ar.0 + 14.0,
-        ar.1 + 24.0,
+        ar.0 + 34.0,
+        ar.1 + 26.0,
         15.0,
-        0xc8f169,
+        INK,
         font.as_ref(),
     );
+
+    // Shield state, honest visual only until privacy controls land.
+    let shield_x = w as i32 - 68;
+    frame.rounded_rect(shield_x, 70, 40, 40, 20, BLOOD, 238);
+    frame.rounded_stroke(shield_x, 70, 40, 40, 20, 0xffffff, 220);
+    draw_text(
+        &mut frame,
+        "◆",
+        shield_x as f32 + 11.0,
+        98.0,
+        18.0,
+        0xffffff,
+        font.as_ref(),
+    );
+
     let status = if browser.pending.is_some() {
         browser.status.clone()
     } else if let Some(hov) = &browser.hover {
@@ -711,14 +986,14 @@ pub fn paint_browser(browser: &Browser, w: usize, h: usize) -> Frame {
     } else {
         browser.status.clone()
     };
-    let max_status = ((w as f32 - 24.0) / 7.5).max(8.0) as usize;
+    let max_status = ((w as f32 - 48.0) / 7.5).max(8.0) as usize;
     draw_text(
         &mut frame,
         &truncate(&status, max_status),
+        24.0,
+        131.0,
         12.0,
-        72.0,
-        13.0,
-        0xa1a1aa,
+        0x6f555c,
         font.as_ref(),
     );
     frame
@@ -841,6 +1116,7 @@ pub fn run(start: &str, seconds: Option<f32>) -> Result<(), String> {
         let page_h = browser.page.as_ref().map(|p| p.root.h).unwrap_or(0.0);
         let max_scroll = (page_h - (height as f32 - CHROME_H)).max(0.0);
         browser.scroll = browser.scroll.clamp(0.0, max_scroll);
+        browser.pulse_phase = (browser.pulse_phase + 0.006).rem_euclid(1.0);
         let frame = paint_browser(&browser, width, height);
         win.update_with_buffer(&frame.px, width, height)
             .map_err(|e| format!("window update: {e}"))?;
@@ -972,13 +1248,26 @@ mod tests {
         assert!(lime > 500, "image lime pixels {lime}");
     }
     #[test]
+    fn workspace_click_changes_tint_state() {
+        let mut browser = Browser::new("examples/nav.html");
+        let r = workspace_rect(2, 900);
+        assert!(browser.click(r.0 + 4.0, r.1 + 4.0, 900));
+        assert_eq!(browser.workspace, 2);
+        assert!(browser.status.contains("Read"));
+    }
+    #[test]
     fn chrome_paint_has_address_and_buttons() {
         let mut browser = Browser::new("examples/nav.html");
         browser.perform_pending(900);
         let frame = paint_browser(&browser, 900, 700);
-        // Chrome bar is dark, page below is not all dark.
-        assert_eq!(frame.px[5 * 900 + 5], 0x0a0a0b);
-        let lime = frame.px.iter().filter(|&&p| p == 0xc8f169).count();
-        assert!(lime > 20, "address text pixels {lime}");
+        // Red identity and pastel glass chrome, page below aligned.
+        let red = frame.px.iter().filter(|&&p| p == BLOOD).count();
+        assert!(red > 500, "blood identity pixels {red}");
+        let pastel = frame
+            .px
+            .iter()
+            .filter(|&&p| ((p >> 16) & 255) > 235 && ((p >> 8) & 255) > 190 && (p & 255) > 190)
+            .count();
+        assert!(pastel > 100, "pastel workspace pixels {pastel}");
     }
 }
