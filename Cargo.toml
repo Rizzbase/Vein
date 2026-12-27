@@ -1,6 +1,6 @@
 [package]
 name = "vein"
-version = "0.0.5"
+version = "0.0.6"
 edition = "2021"
 description = "Vein browser engine proof by Rizzbase. Blood core direction, Rust shell."
 license = "MIT"

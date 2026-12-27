@@ -6,7 +6,7 @@ Build your backend. Own your database.
 
 Vein asks a simple question. What if the browser core was written in Blood, local data stayed under user keys, and the shell stayed honest about every borrowed part?
 
-## Proof 0.0.5, 26 December 2026
+## Proof 0.0.6, 27 December 2026
 
 Runnable today in Rust:
 
@@ -61,13 +61,23 @@ match against the real ancestor chain. Screenshots:
 docs/screenshots/vein-0.0.5-images-flex.png,
 vein-0.0.5-flex-grow-column.png and vein-0.0.5-wikipedia.png.
 
+Proof 0.0.6 applies Paul approved red Tiimo liquid glass design to the
+real native chrome: red blood identity, pastel Focus Build Read Rest
+workspace pills, active tab card, one aligned glass tray for back
+forward reload address and shield, aurora colour through translucent
+panels, specular rims, branching vein lines and a travelling pulse.
+Workspace selection changes chrome tint and label today. Separate page
+sets per workspace, real tabs in the OS window and privacy controls
+behind the shield remain unbuilt and are not claimed. Screenshot:
+docs/screenshots/vein-0.0.6-red-tiimo-glass.png.
+
 Blood core compiles: checked with Blood 0.0.23, `blood check` ok,
-`blood test` 13 of 13, `blood lint` 0 findings. Rect math, text metrics,
+`blood test` 14 of 14, `blood lint` 0 findings. Rect math, text metrics,
 CSS specificity, capability policy, DOM node shape, tag classes, block
 layout, text wrap, scheme policy, history bounds, link hit, flex grow
 and shrink distribution, justify and align offsets, and image fit
 decisions live in `blood/src/vein.blood`, with tests mirroring the
-Rust numbers. Rust tests 41 of 41.
+Rust numbers. Rust tests 42 of 42.
 
 ## Honest limits
 
@@ -75,7 +85,7 @@ Rust numbers. Rust tests 41 of 41.
 - No JavaScript execution. Scripts are counted and reported, never run. SpiderMonkey bridge plan is in `docs/JAVASCRIPT_BRIDGE.md`, not integrated.
 - No Servo integration yet. Servo is a bridge plan, not a claim.
 - Blood owns DOM shape and layout decisions on numbers; strings, child lists and the tree walk still run in the Rust mirror. Porting those is next, slice by slice.
-- OS window navigates, but there are no tabs in the OS window yet, no anchor scrolling, no find in page and fetch blocks the window after the loading frame paints. No extensions, sandbox, passkeys, media playback, forms, canvas, WebGL, accessibility tree or web compatibility claim. HTTP/1.1 only, no HTTP/2.
+- OS window navigates, but there are no separate tab page sets in the OS window yet, workspace pills change tint only, shield is visual state only, no anchor scrolling, no find in page and fetch blocks the window after the loading frame paints. No extensions, sandbox, passkeys, media playback, forms, canvas, WebGL, accessibility tree or web compatibility claim. HTTP/1.1 only, no HTTP/2.
 - Images: no SVG image decoding, no animated playback beyond first frame, no srcset or responsive selection, no lazy loading, nearest neighbour scaling, and image fetch blocks page load. Decoded size caps apply.
 - CSS proof covers tag, class, id, descendant and child selectors, colour, background, font size, padding, margin, width, height and the flex subset above. No grid, floats, positioning, align content, align self, baseline alignment, or em, rem and calc lengths. Shrink to fit flex sizing is an estimate, not full intrinsic sizing.
 
