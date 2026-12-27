@@ -46,6 +46,15 @@ justify, align and image fit decisions, 13 of 13. Rust tests 41 of
 41. Screenshots plus virtual display window run. Local only, not
 pushed.
 
+## Proof 0.0.6 done, 27 December 2026
+
+Red Tiimo liquid glass native chrome approved by Paul: blood red
+identity, pastel workspace pills, active tab card, aligned glass tray,
+aurora through translucent panels, specular rims, vein lines and pulse.
+HTTPS, rendering, images, flex and navigation preserved. Rust tests
+42 of 42, Blood tests 14 of 14. Workspace page sets, OS tabs and shield
+controls remain unbuilt.
+
 ## Next
 
 1. Port DOM strings and child lists to Blood; tree walk in Blood.
